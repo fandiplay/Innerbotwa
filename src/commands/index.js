@@ -5,6 +5,7 @@ const commandModules = [
     require('./help'),
     require('./products'),
     require('./reply'),
+    require('./sticker'),
     ...require('./moderation'),
 ];
 
@@ -41,16 +42,17 @@ class CommandHandler {
 
         if (command.adminOnly && !isAdmin) {
             console.log(`[ADMIN FILTER] Ditolak. Sender terdeteksi: ${senderNumbers.join(', ') || '-'} | Admin: ${adminNumbers.join(', ')}`);
-            await sock.sendMessage(remoteJid, { text: '❌ Perintah ini khusus admin bot.' });
+            await sock.sendMessage(remoteJid, { text: '❌ Perintah ini khusus admin bot.' }, { quoted: msg });
             return true;
         }
 
         if (command.groupOnly && !isGroupJid(remoteJid)) {
-            await sock.sendMessage(remoteJid, { text: '❌ Perintah ini hanya bisa dipakai di grup.' });
+            await sock.sendMessage(remoteJid, { text: '❌ Perintah ini hanya bisa dipakai di grup.' }, { quoted: msg });
             return true;
         }
 
         try {
+            const reply = (content) => sock.sendMessage(remoteJid, content, { quoted: msg });
             return await command.execute({
                 sock,
                 msg,
@@ -61,10 +63,11 @@ class CommandHandler {
                 senderNumbers,
                 isAdmin,
                 commandHandler: this,
+                reply,
             });
         } catch (error) {
             console.error(`[❌] Command error (${commandName}):`, error);
-            await sock.sendMessage(remoteJid, { text: '❌ Terjadi error saat menjalankan perintah.' });
+            await sock.sendMessage(remoteJid, { text: '❌ Terjadi error saat menjalankan perintah.' }, { quoted: msg });
             return true;
         }
     }

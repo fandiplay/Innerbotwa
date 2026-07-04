@@ -32,22 +32,22 @@ module.exports = [
         adminOnly: true,
         groupOnly: true,
         description: 'Mengeluarkan member grup. Format: !kick @member',
-        async execute({ sock, msg, remoteJid, senderNumbers, args }) {
+        async execute({ sock, msg, remoteJid, senderNumbers, args, reply }) {
             if (!isGroupJid(remoteJid)) return true;
             const { botIsAdmin } = await ensureGroupAdmin(sock, remoteJid, senderNumbers);
             if (!botIsAdmin) {
-                await sock.sendMessage(remoteJid, { text: '❌ Bot harus jadi admin grup dulu.' });
+                await reply({ text: '❌ Bot harus jadi admin grup dulu.' });
                 return true;
             }
 
             const targets = getMentionedJids(msg, args);
             if (!targets.length) {
-                await sock.sendMessage(remoteJid, { text: 'Tag member yang ingin dikeluarkan. Contoh: *!kick @member*' });
+                await reply({ text: 'Tag member yang ingin dikeluarkan. Contoh: *!kick @member*' });
                 return true;
             }
 
             await sock.groupParticipantsUpdate(remoteJid, targets, 'remove');
-            await sock.sendMessage(remoteJid, { text: '✅ Member berhasil dikeluarkan.' });
+            await reply({ text: '✅ Member berhasil dikeluarkan.' });
             return true;
         },
     },
@@ -57,21 +57,21 @@ module.exports = [
         adminOnly: true,
         groupOnly: true,
         description: 'Menjadikan member sebagai admin. Format: !promote @member',
-        async execute({ sock, msg, remoteJid, senderNumbers, args }) {
+        async execute({ sock, msg, remoteJid, senderNumbers, args, reply }) {
             const { botIsAdmin } = await ensureGroupAdmin(sock, remoteJid, senderNumbers);
             if (!botIsAdmin) {
-                await sock.sendMessage(remoteJid, { text: '❌ Bot harus jadi admin grup dulu.' });
+                await reply({ text: '❌ Bot harus jadi admin grup dulu.' });
                 return true;
             }
 
             const targets = getMentionedJids(msg, args);
             if (!targets.length) {
-                await sock.sendMessage(remoteJid, { text: 'Tag member yang ingin dijadikan admin. Contoh: *!promote @member*' });
+                await reply({ text: 'Tag member yang ingin dijadikan admin. Contoh: *!promote @member*' });
                 return true;
             }
 
             await sock.groupParticipantsUpdate(remoteJid, targets, 'promote');
-            await sock.sendMessage(remoteJid, { text: '✅ Member berhasil dijadikan admin.' });
+            await reply({ text: '✅ Member berhasil dijadikan admin.' });
             return true;
         },
     },
@@ -81,21 +81,21 @@ module.exports = [
         adminOnly: true,
         groupOnly: true,
         description: 'Menurunkan admin menjadi member. Format: !demote @member',
-        async execute({ sock, msg, remoteJid, senderNumbers, args }) {
+        async execute({ sock, msg, remoteJid, senderNumbers, args, reply }) {
             const { botIsAdmin } = await ensureGroupAdmin(sock, remoteJid, senderNumbers);
             if (!botIsAdmin) {
-                await sock.sendMessage(remoteJid, { text: '❌ Bot harus jadi admin grup dulu.' });
+                await reply({ text: '❌ Bot harus jadi admin grup dulu.' });
                 return true;
             }
 
             const targets = getMentionedJids(msg, args);
             if (!targets.length) {
-                await sock.sendMessage(remoteJid, { text: 'Tag admin yang ingin diturunkan. Contoh: *!demote @member*' });
+                await reply({ text: 'Tag admin yang ingin diturunkan. Contoh: *!demote @member*' });
                 return true;
             }
 
             await sock.groupParticipantsUpdate(remoteJid, targets, 'demote');
-            await sock.sendMessage(remoteJid, { text: '✅ Admin berhasil diturunkan.' });
+            await reply({ text: '✅ Admin berhasil diturunkan.' });
             return true;
         },
     },

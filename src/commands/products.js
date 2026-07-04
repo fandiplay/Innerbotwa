@@ -11,13 +11,13 @@ function formatProducts() {
 }
 
 module.exports = {
-    name: 'produk',
-    aliases: ['listproduk', 'harga', 'price', 'list'],
-    description: 'Menampilkan list produk dan harga.',
-    async execute({ sock, remoteJid }) {
-        await sock.sendMessage(remoteJid, {
-            text: `🛒 *LIST PRODUK & HARGA*\n\n${formatProducts()}\n\nKetik *order* atau hubungi admin untuk membeli.`,
-        });
-        return true;
-    },
+  name: 'produk',
+  aliases: ['listproduk', 'harga', 'price', 'list'],
+  description: 'Menampilkan list produk dan harga.',
+  async execute({ reply }) {
+    await reply({
+      text: `🛒 *LIST PRODUK & HARGA*\n\n${formatProducts()}\n\nKetik *order* atau hubungi admin untuk membeli.`,
+    });
+    return true;
+  },
 };

@@ -124,15 +124,15 @@ async function startBot() {
 
             // Gunakan toLowerCase() HANYA untuk deteksi perintah teks biasa seperti ping
             if (rawMessage.toLowerCase() === 'ping') {
-                return await sock.sendMessage(remoteJid, { text: 'pong 🏓' });
+                return await sock.sendMessage(remoteJid, { text: 'pong 🏓' }, { quoted: msg });
             }
 
             if (['halo', 'hai', 'hi'].includes(rawMessage.toLowerCase())) {
-                return await sock.sendMessage(remoteJid, { text: 'Halo! Ketik *!menu* untuk melihat daftar perintah.' });
+                return await sock.sendMessage(remoteJid, { text: 'Halo! Ketik *!menu* untuk melihat daftar perintah.' }, { quoted: msg });
             }
 
             if (['produk', 'harga', 'list produk'].includes(rawMessage.toLowerCase())) {
-                return await sock.sendMessage(remoteJid, { text: 'Ketik *!produk* untuk melihat list produk dan harga.' });
+                return await sock.sendMessage(remoteJid, { text: 'Ketik *!produk* untuk melihat list produk dan harga.' }, { quoted: msg });
             }
 
             // Oper link asli (tanpa diubah huruf kecil) ke plugin TikTok
