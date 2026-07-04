@@ -1,76 +1,57 @@
 const { execFile } = require('child_process');
-const { writeFile, unlink, readFile } = require('fs/promises');
+const { writeFile, unlink } = require('fs/promises');
 const { tmpdir } = require('os');
 const { join } = require('path');
 const { randomBytes } = require('crypto');
 const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+const { Image } = require('node-webpmux');
 
-function createExif(packname, author) {
-    const json = JSON.stringify({
-        'sticker-pack-id': 'com.bot.termux',
+function buildExif(packname, author, categories = ['']) {
+    const stickerPackId = randomBytes(32).toString('hex');
+    const json = {
+        'sticker-pack-id': stickerPackId,
         'sticker-pack-name': packname,
         'sticker-pack-publisher': author,
-    });
-    const str = json + '\0';
+        emojis: categories
+    };
 
-    // Format: TIFF little-endian (TANPA "Exif\0\0" prefix — webpmux handles that)
-    const buf = Buffer.alloc(8 + 2 + 12 + 4 + str.length);
-    let p = 0;
+    const jsonBuffer = Buffer.from(JSON.stringify(json), 'utf8');
 
-    // TIFF header (little-endian)
-    buf.write('II', p, 'ascii'); p += 2;
-    buf.writeUInt16LE(0x002A, p); p += 2;
-    buf.writeUInt32LE(0x0008, p); p += 4; // IFD offset = 8
+    const exifAttr = Buffer.from([
+        0x49, 0x49, 0x2A, 0x00,
+        0x08, 0x00, 0x00, 0x00,
+        0x01, 0x00,
+        0x41, 0x57, 0x07, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x16, 0x00, 0x00, 0x00
+    ]);
 
-    // IFD: 1 entry (ImageDescription tag 0x010E)
-    buf.writeUInt16LE(1, p); p += 2;
-    buf.writeUInt16LE(0x010E, p); p += 2;
-    buf.writeUInt16LE(0x0002, p); p += 2;
-    buf.writeUInt32LE(str.length, p); p += 4;
-    buf.writeUInt32LE(8 + 2 + 12 + 4, p); p += 4; // value offset = 26
+    const exif = Buffer.concat([exifAttr, jsonBuffer]);
+    exif.writeUIntLE(jsonBuffer.length, 14, 4);
 
-    // Next IFD = 0
-    buf.writeUInt32LE(0, p); p += 4;
-
-    // JSON string
-    buf.write(str, p, 'utf-8');
-    p += str.length;
-
-    return buf.subarray(0, p);
+    return exif;
 }
 
-async function toWebpSticker(inputPath) {
+async function toStickerWebp(inputPath, packname, author) {
     const tmpWebp = join(tmpdir(), `stkr_${randomBytes(4).toString('hex')}.webp`);
-    const tmpExif = join(tmpdir(), `exif_${randomBytes(4).toString('hex')}.bin`);
-    const tmpFinal = join(tmpdir(), `final_${randomBytes(4).toString('hex')}.webp`);
-
-    // 1. Convert to WebP
-    await new Promise((resolve, reject) => {
-        execFile('cwebp', ['-q', '80', '-resize', '512', '512', inputPath, '-o', tmpWebp], (err) => {
-            err ? reject(err) : resolve();
-        });
-    });
-
-    // 2. Create EXIF & embed
-    const exifBuf = createExif('my bot', 'tokocoding');
-    await writeFile(tmpExif, exifBuf);
 
     await new Promise((resolve, reject) => {
-        execFile('webpmux', ['-set', 'exif', tmpExif, tmpWebp, '-o', tmpFinal], (err) => {
-            err ? reject(err) : resolve();
-        });
+        execFile(
+            'cwebp',
+            ['-q', '80', '-resize', '512', '512', inputPath, '-o', tmpWebp],
+            (err) => (err ? reject(err) : resolve())
+        );
     });
 
-    // 3. Read final buffer, patch VP8X flag agar WhatsApp baca EXIF
-    let result = await readFile(tmpFinal);
-    // VP8X flags byte di offset 20 (RIFF 12 + VP8X fourcc 4 + size 4)
-    if (result.length > 20 && !(result[20] & 0x04)) {
-        result[20] |= 0x04; // set EXIF bit
-    }
+    const exifBuf = buildExif(packname, author, ['']);
 
-    // Cleanup
-    await Promise.all([tmpWebp, tmpExif, tmpFinal].map(f => unlink(f).catch(() => {})));
+    const img = new Image();
+    await img.load(tmpWebp);
+    img.exif = exifBuf;
 
+    const result = await img.save(null);
+
+    await unlink(tmpWebp).catch(() => {});
     return result;
 }
 
@@ -110,7 +91,7 @@ module.exports = {
         await writeFile(tmpInput, buffer);
 
         try {
-            const webpBuffer = await toWebpSticker(tmpInput);
+            const webpBuffer = await toStickerWebp(tmpInput, 'my bot', 'tokocoding');
             await reply({ sticker: webpBuffer });
         } catch (err) {
             console.error('[STICKER]', err);

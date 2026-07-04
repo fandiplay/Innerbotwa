@@ -12,9 +12,13 @@ const commandHandler = require("./src/commands");
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const question = (text) => new Promise((resolve) => rl.question(text, resolve));
+
 let isStarting = false;
 let currentSock = null;
+let isConnected = false;
 let reconnectAttempts = 0;
+let reconnectTimer = null;
+let bootGeneration = 0;
 const MAX_RECONNECT_DELAY = 60_000;
 
 function normalizePhoneNumber(phoneNumber) {
@@ -23,20 +27,55 @@ function normalizePhoneNumber(phoneNumber) {
     return digits;
 }
 
+function cleanupSock(sock) {
+    if (!sock) return;
+    try { sock.ev.removeAllListeners(); } catch (_) {}
+    try { sock.ws?.close(); } catch (_) {}
+    try { sock.end?.(new Error('cleanup')); } catch (_) {}
+}
+
+function scheduleReconnect(label) {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+
+    reconnectAttempts++;
+    const delay = Math.min(3000 * reconnectAttempts, MAX_RECONNECT_DELAY);
+
+    console.log(`↻ Reconnect dijadwalkan (${label}) dalam ${delay}ms...`);
+
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        startBot().catch((err) => {
+            console.error('[RECONNECT]', err?.message || err);
+            scheduleReconnect('retry-failed');
+        });
+    }, delay);
+}
+
 async function startBot() {
     if (isStarting) return;
     isStarting = true;
 
-    // Bersihin socket lama biar gak numpuk
+    const myGen = ++bootGeneration;
+
     if (currentSock) {
-        try { currentSock.ev.removeAllListeners(); } catch (_) {}
-        try { currentSock.ws?.close(); } catch (_) {}
-        try { currentSock.end(new Error('restart')); } catch (_) {}
+        cleanupSock(currentSock);
         currentSock = null;
     }
 
+    isConnected = false;
+
     const { state, saveCreds } = await useMultiFileAuthState('auth_session');
+    if (myGen !== bootGeneration) {
+        isStarting = false;
+        return;
+    }
+
     const { version } = await fetchLatestBaileysVersion();
+    if (myGen !== bootGeneration) {
+        isStarting = false;
+        return;
+    }
+
     const sock = makeWASocket({
         version,
         logger: pino({ level: 'silent' }),
@@ -51,10 +90,12 @@ async function startBot() {
 
     currentSock = sock;
     isStarting = false;
+
     let pairingTimer;
 
     if (!sock.authState.creds.registered) {
         const phoneNumber = normalizePhoneNumber(await question('Masukkan nomor WhatsApp (Format: 628xxx): '));
+
         pairingTimer = setTimeout(async () => {
             try {
                 if (!phoneNumber) throw new Error('Nomor WhatsApp kosong/tidak valid');
@@ -68,61 +109,79 @@ async function startBot() {
     }
 
     sock.ev.on('connection.update', (update) => {
+        if (sock !== currentSock) return;
+
         const { connection, lastDisconnect } = update;
 
         if (connection === 'open') {
-            if (pairingTimer) clearTimeout(pairingTimer);
+            isConnected = true;
             reconnectAttempts = 0;
+            if (pairingTimer) clearTimeout(pairingTimer);
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
             console.log('✅ Bot WhatsApp Modular Aktif!');
             return;
         }
 
         if (connection === 'close') {
+            isConnected = false;
             if (pairingTimer) clearTimeout(pairingTimer);
+
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             const reason = lastDisconnect?.error?.message || 'Unknown reason';
+            const isConflict = statusCode === 440 || /conflict/i.test(reason);
+            const isRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515 || /restart/i.test(reason);
+            const isLoggedOut = statusCode === DisconnectReason.loggedOut;
 
-            if (statusCode === DisconnectReason.loggedOut) {
+            cleanupSock(sock);
+            if (currentSock === sock) currentSock = null;
+
+            if (isLoggedOut) {
                 console.log('❌ Session logout/rusak. Hapus folder auth_session lalu pairing ulang.');
                 return;
             }
 
-            // Status 515 (restartRequired) butuh fresh start, cleanup dulu
-            if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
-                console.log(`⚠️ Koneksi tertutup: ${reason} (${statusCode}) — restart total...`);
-                if (currentSock) {
-                    try { currentSock.ev.removeAllListeners(); } catch (_) {}
-                    try { currentSock.ws?.close(); } catch (_) {}
-                    currentSock = null;
-                }
-                reconnectAttempts++;
-                const delay = Math.min(3000 * reconnectAttempts, MAX_RECONNECT_DELAY);
-                setTimeout(() => startBot(), delay);
+            if (isConflict) {
+                console.log(`⚠️ Koneksi tertutup: ${reason} (${statusCode || '-'}) — conflict, reconnect...`);
+                scheduleReconnect('conflict');
+                return;
+            }
+
+            if (isRestart) {
+                console.log(`⚠️ Koneksi tertutup: ${reason} (${statusCode || '-'}) — restart total...`);
+                scheduleReconnect('restart');
                 return;
             }
 
             console.log(`⚠️ Koneksi tertutup: ${reason} (${statusCode || '-'}) — reconnect...`);
-            reconnectAttempts++;
-            const delay = Math.min(3000 * reconnectAttempts, MAX_RECONNECT_DELAY);
-            setTimeout(() => startBot(), delay);
+            scheduleReconnect('close');
         }
     });
 
     sock.ev.on('messages.upsert', async (m) => {
         try {
-            const msg = m.messages[0];
-            if (!msg.message || msg.key.fromMe) return;
+            if (!isConnected || sock !== currentSock) return;
+
+            const msg = m.messages?.[0];
+            if (!msg?.message || msg.key?.fromMe) return;
 
             const remoteJid = msg.key.remoteJid;
-            
-            // JANGAN gunakan toLowerCase() di sini agar URL tidak rusak
-            const rawMessage = (msg.message.conversation || msg.message.extendedTextMessage?.text || msg.message.imageMessage?.caption || msg.message.videoMessage?.caption || '').trim();
 
-            // Jalankan command dari folder src/commands
+            const rawMessage = (
+                msg.message.conversation ||
+                msg.message.extendedTextMessage?.text ||
+                msg.message.imageMessage?.caption ||
+                msg.message.videoMessage?.caption ||
+                ''
+            ).trim();
+
             const handledCommand = await commandHandler.handle(sock, msg);
             if (handledCommand) return;
 
-            // Gunakan toLowerCase() HANYA untuk deteksi perintah teks biasa seperti ping
+            if (!isConnected || sock !== currentSock) return;
+
             if (rawMessage.toLowerCase() === 'ping') {
                 return await sock.sendMessage(remoteJid, { text: 'pong 🏓' }, { quoted: msg });
             }
@@ -135,7 +194,6 @@ async function startBot() {
                 return await sock.sendMessage(remoteJid, { text: 'Ketik *!produk* untuk melihat list produk dan harga.' }, { quoted: msg });
             }
 
-            // Oper link asli (tanpa diubah huruf kecil) ke plugin TikTok
             await tiktokPlugin(sock, msg, remoteJid, rawMessage);
         } catch (error) {
             console.error('[❌] Error saat memproses pesan:', error?.message || error);
@@ -145,4 +203,16 @@ async function startBot() {
     sock.ev.on('creds.update', saveCreds);
 }
 
-startBot();
+process.on('SIGINT', async () => {
+    try {
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        cleanupSock(currentSock);
+    } finally {
+        process.exit(0);
+    }
+});
+
+startBot().catch((err) => {
+    console.error('[FATAL]', err?.message || err);
+    scheduleReconnect('boot-failed');
+});
