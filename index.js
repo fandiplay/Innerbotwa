@@ -2,6 +2,7 @@ const { default: makeWASocket, useMultiFileAuthState } = require("@whiskeysocket
 const pino = require("pino");
 const readline = require("readline");
 const { tiktokPlugin } = require("./src/plugins/tiktok");
+const commandHandler = require("./src/commands");
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const question = (text) => new Promise((resolve) => rl.question(text, resolve));
@@ -31,11 +32,23 @@ async function startBot() {
         const remoteJid = msg.key.remoteJid;
         
         // JANGAN gunakan toLowerCase() di sini agar URL tidak rusak
-        const rawMessage = (msg.message.conversation || msg.message.extendedTextMessage?.text || '').trim();
+        const rawMessage = (msg.message.conversation || msg.message.extendedTextMessage?.text || msg.message.imageMessage?.caption || msg.message.videoMessage?.caption || '').trim();
+
+        // Jalankan command dari folder src/commands
+        const handledCommand = await commandHandler.handle(sock, msg);
+        if (handledCommand) return;
 
         // Gunakan toLowerCase() HANYA untuk deteksi perintah teks biasa seperti ping
         if (rawMessage.toLowerCase() === 'ping') {
             return await sock.sendMessage(remoteJid, { text: 'pong 🏓' });
+        }
+
+        if (['halo', 'hai', 'hi'].includes(rawMessage.toLowerCase())) {
+            return await sock.sendMessage(remoteJid, { text: 'Halo! Ketik *!menu* untuk melihat daftar perintah.' });
+        }
+
+        if (['produk', 'harga', 'list produk'].includes(rawMessage.toLowerCase())) {
+            return await sock.sendMessage(remoteJid, { text: 'Ketik *!produk* untuk melihat list produk dan harga.' });
         }
 
         // Oper link asli (tanpa diubah huruf kecil) ke plugin TikTok

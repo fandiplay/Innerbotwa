@@ -1,0 +1,70 @@
+const { prefixes, adminNumbers } = require('../config');
+const { getMessageText, getSenderNumber, isGroupJid } = require('../utils/message');
+
+const commandModules = [
+    require('./help'),
+    require('./products'),
+    require('./reply'),
+    ...require('./moderation'),
+];
+
+class CommandHandler {
+    constructor(commands) {
+        this.commands = new Map();
+        commands.forEach((command) => this.register(command));
+    }
+
+    register(command) {
+        const names = [command.name, ...(command.aliases || [])];
+        names.forEach((name) => this.commands.set(name.toLowerCase(), command));
+    }
+
+    getCommands() {
+        return [...new Set(this.commands.values())];
+    }
+
+    async handle(sock, msg) {
+        const remoteJid = msg.key.remoteJid;
+        const rawMessage = getMessageText(msg.message);
+        if (!rawMessage) return false;
+
+        const prefix = prefixes.find((item) => rawMessage.startsWith(item));
+        if (!prefix) return false;
+
+        const [commandName, ...args] = rawMessage.slice(prefix.length).trim().split(/\s+/);
+        const command = this.commands.get((commandName || '').toLowerCase());
+        if (!command) return false;
+
+        const senderNumber = getSenderNumber(msg);
+        const isAdmin = adminNumbers.includes(senderNumber);
+
+        if (command.adminOnly && !isAdmin) {
+            await sock.sendMessage(remoteJid, { text: '❌ Perintah ini khusus admin bot.' });
+            return true;
+        }
+
+        if (command.groupOnly && !isGroupJid(remoteJid)) {
+            await sock.sendMessage(remoteJid, { text: '❌ Perintah ini hanya bisa dipakai di grup.' });
+            return true;
+        }
+
+        try {
+            return await command.execute({
+                sock,
+                msg,
+                remoteJid,
+                rawMessage,
+                args,
+                senderNumber,
+                isAdmin,
+                commandHandler: this,
+            });
+        } catch (error) {
+            console.error(`[❌] Command error (${commandName}):`, error);
+            await sock.sendMessage(remoteJid, { text: '❌ Terjadi error saat menjalankan perintah.' });
+            return true;
+        }
+    }
+}
+
+module.exports = new CommandHandler(commandModules);
