@@ -1,6 +1,6 @@
 const config = {
     prefixes: ['!', '.', '/'],
-    adminNumbers: ['081243062755'],
+    adminNumbers: ['6281243062755'],
 };
 
 function normalizeNumber(number) {

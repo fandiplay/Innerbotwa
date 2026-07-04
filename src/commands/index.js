@@ -1,5 +1,5 @@
 const { prefixes, adminNumbers } = require('../config');
-const { getMessageText, getSenderNumber, isGroupJid } = require('../utils/message');
+const { getMessageText, getSenderNumbers, isGroupJid } = require('../utils/message');
 
 const commandModules = [
     require('./help'),
@@ -35,10 +35,12 @@ class CommandHandler {
         const command = this.commands.get((commandName || '').toLowerCase());
         if (!command) return false;
 
-        const senderNumber = getSenderNumber(msg);
-        const isAdmin = adminNumbers.includes(senderNumber);
+        const senderNumbers = await getSenderNumbers(sock, msg);
+        const senderNumber = senderNumbers[0] || '';
+        const isAdmin = senderNumbers.some((number) => adminNumbers.includes(number));
 
         if (command.adminOnly && !isAdmin) {
+            console.log(`[ADMIN FILTER] Ditolak. Sender terdeteksi: ${senderNumbers.join(', ') || '-'} | Admin: ${adminNumbers.join(', ')}`);
             await sock.sendMessage(remoteJid, { text: '❌ Perintah ini khusus admin bot.' });
             return true;
         }
@@ -56,6 +58,7 @@ class CommandHandler {
                 rawMessage,
                 args,
                 senderNumber,
+                senderNumbers,
                 isAdmin,
                 commandHandler: this,
             });
