@@ -52,7 +52,7 @@ async function toWebpSticker(inputPath) {
     });
 
     // 2. Create EXIF & embed
-    const exifBuf = createExif('BotSticker', 'TermuxBot');
+    const exifBuf = createExif('my bot', 'tokocoding');
     await writeFile(tmpExif, exifBuf);
 
     await new Promise((resolve, reject) => {
@@ -61,8 +61,12 @@ async function toWebpSticker(inputPath) {
         });
     });
 
-    // 3. Read final buffer
-    const result = await readFile(tmpFinal);
+    // 3. Read final buffer, patch VP8X flag agar WhatsApp baca EXIF
+    let result = await readFile(tmpFinal);
+    // VP8X flags byte di offset 20 (RIFF 12 + VP8X fourcc 4 + size 4)
+    if (result.length > 20 && !(result[20] & 0x04)) {
+        result[20] |= 0x04; // set EXIF bit
+    }
 
     // Cleanup
     await Promise.all([tmpWebp, tmpExif, tmpFinal].map(f => unlink(f).catch(() => {})));
