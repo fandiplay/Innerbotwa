@@ -6,6 +6,7 @@ const commandModules = [
     require('./products'),
     require('./reply'),
     require('./sticker'),
+    require('./richhtml'),
     ...require('./moderation'),
 ];
 

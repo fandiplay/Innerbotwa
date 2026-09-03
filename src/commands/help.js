@@ -2,18 +2,46 @@ module.exports = {
     name: 'menu',
     aliases: ['help', 'commands'],
     description: 'Menampilkan daftar perintah.',
+
     async execute({ reply, commandHandler, isAdmin }) {
-        const commands = commandHandler.getCommands()
-            .filter((command) => !command.adminOnly || isAdmin)
-            .filter((command, index, arr) => arr.findIndex((item) => item.name === command.name) === index);
+        const commands = commandHandler
+            .getCommands()
+            .filter(cmd => !cmd.hidden)
+            .filter(cmd => !cmd.adminOnly || isAdmin)
+            .filter((cmd, index, arr) =>
+                arr.findIndex(item => item.name === cmd.name) === index
+            );
 
         const list = commands
-            .map((command) => `• *!${command.name}* - ${command.description || 'Tidak ada deskripsi'}`)
-            .join('\n');
+            .map(cmd =>
+`• *!${cmd.name}*
+> ${cmd.description || 'Tidak ada deskripsi.'}`)
+            .join('\n\n');
 
-        await reply({
-            text: `📌 *MENU BOT*\n\n${list}\n\nPrefix yang bisa dipakai: *! . /*`,
-        });
+        const text = `
+╭─────────────────────╮
+│ 🤖 *BASIC BOT WA* 🤖 │
+╰─────────────────────╯
+
+Selamat datang 👋
+
+Berikut daftar command yang tersedia.
+
+${list}
+
+━━━━━━━━━━━━━━━━━━━━
+
+📌 *Informasi*
+> Prefix : *!* *.* */*
+> Total Command : *${commands.length}*
+> Status : 🟢 Online
+
+━━━━━━━━━━━━━━━━━━━━
+© Basic Bot WhatsApp
+`.trim();
+
+        await reply({ text });
+
         return true;
     },
 };
