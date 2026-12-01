@@ -81,10 +81,24 @@ async function startBot() {
 
     isConnected = false;
 
-    const { state, saveCreds } = await useMultiFileAuthState('auth_session');
+    let state;
+    let saveCreds;
+    try {
+        ({ state, saveCreds } = await useMultiFileAuthState('auth_session'));
+    } catch (error) {
+        isStarting = false;
+        throw error;
+    }
     if (myGen !== bootGeneration) {
         isStarting = false;
         return;
+    }
+
+    if (!state.creds.registered && state.creds.me) {
+        delete state.creds.me;
+        delete state.creds.pairingCode;
+        await saveCreds();
+        console.log('[PAIRING] State pairing yang belum selesai dibersihkan sebelum mencoba ulang.');
     }
 
     let plan;
@@ -145,7 +159,7 @@ async function startBot() {
         if (connection === 'close') {
             isConnected = false;
 
-            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const statusCode = lastDisconnect?.error?.output?.statusCode ?? lastDisconnect?.error?.statusCode;
             const reason = lastDisconnect?.error?.message || 'Unknown reason';
             const isConflict = statusCode === 440 || /conflict/i.test(reason);
             const isRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515 || /restart/i.test(reason);
