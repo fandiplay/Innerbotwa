@@ -18,7 +18,7 @@ class PairingError extends Error {
 
 function assertPairingPhoneNumber(phoneNumber) {
     const value = typeof phoneNumber === 'string' ? phoneNumber : '';
-    if (!/^[1-9]\\d{6,14}$/.test(value)) {
+    if (!/^[1-9]\d{6,14}$/.test(value)) {
         throw new PairingError(
             'Pairing phone number must be 7-15 digits in international format, without + or a leading zero',
             { code: 'PAIRING_INVALID_PHONE' }
