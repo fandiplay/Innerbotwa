@@ -306,6 +306,19 @@ async function uploadMedia(sock, buffer, type, mimetype) {
     };
 }
 
+function isAnimatedWebP(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+    if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') return false;
+    let offset = 12;
+    while (offset + 8 <= buffer.length) {
+        const chunk = buffer.toString('ascii', offset, offset + 4);
+        const size = buffer.readUInt32LE(offset + 4);
+        if (chunk === 'ANIM' || chunk === 'ANMF') return true;
+        offset += 8 + size + (size % 2);
+    }
+    return false;
+}
+
 async function sendAudioSticker(sock, remoteJid, stickerBuffer, audioResult) {
     patchAudioStickerProto();
 
@@ -318,7 +331,7 @@ async function sendAudioSticker(sock, remoteJid, stickerBuffer, audioResult) {
         ...stickerMedia,
         width: 512,
         height: 512,
-        isAnimated: true,
+        isAnimated: isAnimatedWebP(stickerBuffer),
         isLottie: false,
         audioMessage: {
             ...audioMedia,
