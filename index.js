@@ -87,7 +87,13 @@ async function startBot() {
         return;
     }
 
-    const plan = await planConnectionStart({ fetchLatestWaWebVersion, revisionGuard });
+    let plan;
+    try {
+        plan = await planConnectionStart({ fetchLatestWaWebVersion, revisionGuard });
+    } catch (error) {
+        isStarting = false;
+        throw error;
+    }
     if (myGen !== bootGeneration) { isStarting = false; return; }
     if (plan.action === 'defer') {
         isStarting = false;
