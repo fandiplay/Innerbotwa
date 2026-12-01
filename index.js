@@ -2,13 +2,15 @@ const {
     default: makeWASocket,
     useMultiFileAuthState,
     DisconnectReason,
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     Browsers,
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
 const readline = require("readline");
 const { tiktokPlugin } = require("./src/plugins/tiktok");
 const commandHandler = require("./src/commands");
+const { createRevisionGuard, isClientRevisionRejected, planConnectionStart } = require('./src/baileysVersion');
+const { createQrGate, inspectPairingNotification, requestConfirmedPairingCode } = require('./src/baileysPairing');
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const question = (text) => new Promise((resolve) => rl.question(text, resolve));
@@ -20,6 +22,7 @@ let reconnectAttempts = 0;
 let reconnectTimer = null;
 let bootGeneration = 0;
 const MAX_RECONNECT_DELAY = 60_000;
+const revisionGuard = createRevisionGuard();
 
 function normalizePhoneNumber(phoneNumber) {
     const digits = String(phoneNumber || '').replace(/\D/g, '');
@@ -34,11 +37,11 @@ function cleanupSock(sock) {
     try { sock.end?.(new Error('cleanup')); } catch (_) {}
 }
 
-function scheduleReconnect(label) {
+function scheduleReconnect(label, delayOverride) {
     if (reconnectTimer) clearTimeout(reconnectTimer);
 
     reconnectAttempts++;
-    const delay = Math.min(3000 * reconnectAttempts, MAX_RECONNECT_DELAY);
+    const delay = delayOverride ?? Math.min(3000 * reconnectAttempts, MAX_RECONNECT_DELAY);
 
     console.log(`↻ Reconnect dijadwalkan (${label}) dalam ${delay}ms...`);
 
@@ -49,6 +52,20 @@ function scheduleReconnect(label) {
             scheduleReconnect('retry-failed');
         });
     }, delay);
+}
+
+async function requestPairingCodeIfNeeded(sock, qrGate, pairingState) {
+    if (sock.authState.creds.registered) { qrGate.dispose(); return; }
+    try {
+        const enteredNumber = await question('Masukkan nomor WhatsApp (Format internasional, contoh 628xxx): ');
+        const phoneNumber = normalizePhoneNumber(enteredNumber);
+        const { pairingCode, pairingRef } = await requestConfirmedPairingCode(sock, phoneNumber, { qrGate });
+        pairingState.ref = pairingRef;
+        console.log('\n🚀 KODE PAIRING TERKONFIRMASI: ' + pairingCode + '\n');
+        console.log('Masukkan kode tersebut di WhatsApp > Perangkat tertaut > Tautkan perangkat.\n');
+    } catch (error) {
+        console.error('\n❌ Kode pairing tidak ditampilkan karena belum dikonfirmasi WhatsApp:', error?.code || error?.message || error);
+    } finally { qrGate.dispose(); }
 }
 
 async function startBot() {
@@ -70,7 +87,15 @@ async function startBot() {
         return;
     }
 
-    const { version } = await fetchLatestBaileysVersion();
+    const plan = await planConnectionStart({ fetchLatestWaWebVersion, revisionGuard });
+    if (myGen !== bootGeneration) { isStarting = false; return; }
+    if (plan.action === 'defer') {
+        isStarting = false;
+        console.error('[VERSION 405] WhatsApp masih menerbitkan revisi yang ditolak (' + plan.label + '); koneksi ditunda ' + plan.delayMs + 'ms.');
+        scheduleReconnect('revision-still-rejected', plan.delayMs);
+        return;
+    }
+    const { version, label: versionLabel } = plan;
     if (myGen !== bootGeneration) {
         isStarting = false;
         return;
@@ -91,22 +116,9 @@ async function startBot() {
     currentSock = sock;
     isStarting = false;
 
-    let pairingTimer;
-
-    if (!sock.authState.creds.registered) {
-        const phoneNumber = normalizePhoneNumber(await question('Masukkan nomor WhatsApp (Format: 628xxx): '));
-
-        pairingTimer = setTimeout(async () => {
-            try {
-                if (!phoneNumber) throw new Error('Nomor WhatsApp kosong/tidak valid');
-                const code = await sock.requestPairingCode(phoneNumber);
-                console.log(`\n🚀 KODE PAIRING LU: ${code}\n`);
-            } catch (error) {
-                console.error('\n❌ Gagal mengambil kode pairing:', error?.message || error);
-                console.log('Tips: pastikan internet stabil, nomor format 628xxx, lalu jalankan ulang. Jika tetap error, hapus folder auth_session dan pairing ulang.\n');
-            }
-        }, 5000);
-    }
+    // Pasang QR listener segera setelah socket dibuat agar event awal tidak terlewat.
+    const qrGate = createQrGate(sock.ev);
+    const pairingState = { ref: undefined };
 
     sock.ev.on('connection.update', (update) => {
         if (sock !== currentSock) return;
@@ -116,7 +128,6 @@ async function startBot() {
         if (connection === 'open') {
             isConnected = true;
             reconnectAttempts = 0;
-            if (pairingTimer) clearTimeout(pairingTimer);
             if (reconnectTimer) {
                 clearTimeout(reconnectTimer);
                 reconnectTimer = null;
@@ -127,7 +138,6 @@ async function startBot() {
 
         if (connection === 'close') {
             isConnected = false;
-            if (pairingTimer) clearTimeout(pairingTimer);
 
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             const reason = lastDisconnect?.error?.message || 'Unknown reason';
@@ -135,8 +145,16 @@ async function startBot() {
             const isRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515 || /restart/i.test(reason);
             const isLoggedOut = statusCode === DisconnectReason.loggedOut;
 
+            qrGate.dispose();
             cleanupSock(sock);
             if (currentSock === sock) currentSock = null;
+
+            if (isClientRevisionRejected(statusCode)) {
+                revisionGuard.reject(versionLabel);
+                console.error('[VERSION 405] WhatsApp menolak revisi ' + versionLabel + '. Revisi ini tidak akan dicoba ulang sampai WhatsApp Web menerbitkan revisi baru.');
+                scheduleReconnect('revision-405', revisionGuard.blockedDelayMs());
+                return;
+            }
 
             if (isLoggedOut) {
                 console.log('❌ Session logout/rusak. Hapus folder auth_session lalu pairing ulang.');
@@ -201,6 +219,18 @@ async function startBot() {
     });
 
     sock.ev.on('creds.update', saveCreds);
+
+    if (!sock.authState.creds.registered) {
+        sock.ws.on('CB:notification,type:link_code_companion_reg', (node) => {
+            if (sock !== currentSock) return;
+            const inspection = inspectPairingNotification(node, pairingState.ref);
+            if (inspection.ok) console.log('[PAIRING] Notifikasi WhatsApp valid (stage: ' + inspection.stage + ').');
+            else console.warn('[PAIRING] Notifikasi pairing tidak sesuai ekspektasi:', inspection.problems.join(', '));
+        });
+        void requestPairingCodeIfNeeded(sock, qrGate, pairingState);
+    } else {
+        qrGate.dispose();
+    }
 }
 
 process.on('SIGINT', async () => {
